@@ -1,4 +1,5 @@
 import torch
+import torch.nn.functional as F
 import nvvfx
 from typing_extensions import override
 
@@ -29,7 +30,14 @@ class RTXDeblur(io.ComfyNode):
 
     @classmethod
     def execute(cls, images: torch.Tensor, quality: str) -> io.NodeOutput:
-        b, h, w, c = images.shape
+        b, orig_h, orig_w, c = images.shape
+        pad_h = (16 - orig_h % 16) % 16
+        pad_w = (16 - orig_w % 16) % 16
+        
+        if pad_h > 0 or pad_w > 0:
+            images = F.pad(images.permute(0, 3, 1, 2), (0, pad_w, 0, pad_h), mode='replicate').permute(0, 2, 3, 1)
+        
+        h, w = images.shape[1], images.shape[2]
         MAX_PIXELS = 1024 * 1024 * 16
         batch_size = max(1, MAX_PIXELS // (w * h))
 
@@ -53,7 +61,7 @@ class RTXDeblur(io.ComfyNode):
                     dlpack_out = sr.run(batch_cuda[j]).image
                     out_tensor[i + j: i + j + 1] = torch.from_dlpack(dlpack_out).movedim(0, -1).unsqueeze(0)
 
-        return io.NodeOutput(out_tensor)
+        return io.NodeOutput(out_tensor[:, :orig_h, :orig_w, :])
 
 
 class RTXDenoise(io.ComfyNode):
@@ -80,7 +88,14 @@ class RTXDenoise(io.ComfyNode):
 
     @classmethod
     def execute(cls, images: torch.Tensor, quality: str) -> io.NodeOutput:
-        b, h, w, c = images.shape
+        b, orig_h, orig_w, c = images.shape
+        pad_h = (16 - orig_h % 16) % 16
+        pad_w = (16 - orig_w % 16) % 16
+
+        if pad_h > 0 or pad_w > 0:
+            images = F.pad(images.permute(0, 3, 1, 2), (0, pad_w, 0, pad_h), mode='replicate').permute(0, 2, 3, 1)
+
+        h, w = images.shape[1], images.shape[2]
         MAX_PIXELS = 1024 * 1024 * 16
         batch_size = max(1, MAX_PIXELS // (w * h))
 
@@ -104,7 +119,7 @@ class RTXDenoise(io.ComfyNode):
                     dlpack_out = sr.run(batch_cuda[j]).image
                     out_tensor[i + j: i + j + 1] = torch.from_dlpack(dlpack_out).movedim(0, -1).unsqueeze(0)
 
-        return io.NodeOutput(out_tensor)
+        return io.NodeOutput(out_tensor[:, :orig_h, :orig_w, :])
 
 
 class NVVFXDeblurDenoiseExtension(ComfyExtension):
